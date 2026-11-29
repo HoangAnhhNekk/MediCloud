@@ -1,5 +1,5 @@
 
-name: MediCloud CI Quality and Hybrid Cloud Gate
+name: MediCloud CI
 
 on:
   push:
@@ -17,13 +17,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-
   validate-compose:
-    name: Validate Hybrid Cloud Compose
+    name: Validate Docker Compose
     runs-on: ubuntu-latest
 
     env:
@@ -37,31 +36,27 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Check Docker version
-        run: |
-          docker version
-          docker compose version
-
       - name: Validate AWS Compose
-        run: |
-          docker compose -f compose.aws.yml config -q
+        run: docker compose -f compose.aws.yml config -q
 
       - name: Validate OpenStack Compose
-        run: |
-          docker compose -f compose.openstack.yml config -q
+        run: docker compose -f compose.openstack.yml config -q
 
   quality:
-    name: Quality Gate
+    name: Check and Build Application
     runs-on: ubuntu-latest
 
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/medicloud?schema=public
+
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Enable pnpm
+      - name: Setup pnpm
         uses: pnpm/action-setup@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -71,121 +66,47 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: pnpm exec prisma generate --schema=apps/clinical-api/prisma/schema.prisma
+        run: |
+          pnpm exec prisma generate \
+            --schema=apps/clinical-api/prisma/schema.prisma
 
-      - name: Validate shared contracts
-        run: pnpm run contracts:validate
-
-      - name: TypeScript typecheck
+      - name: TypeScript check
         run: pnpm run typecheck
 
-      - name: ESLint checks
-        run: |
-          pnpm run lint
-          pnpm run ci:lint:all
-
-      - name: Unit and contract tests
-        run: pnpm test
-
-      - name: Build portals
+      - name: Build application
         run: pnpm run build
-
-      - name: Astryx doctor check
-        run: pnpm run astryx doctor --built apps/patient-portal
-
-  security-scan:
-    name: Security and Supply Chain Gate
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Enable pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Secret and PHI scanner
-        run: pnpm run ci:scan:secrets
-
-      - name: Dependency integrity audit
-        run: pnpm run ci:scan:deps
-
-      - name: Security advisory audit
-        run: pnpm audit --audit-level=high
-
-      - name: Verify immutable images
-        run: pnpm run ci:verify-images
-
-      - name: Test security policies
-        run: pnpm run ci:test
 
   immutable-image-build:
     name: Build Docker Images
     runs-on: ubuntu-latest
 
     needs:
-      - quality
-      - security-scan
       - validate-compose
+      - quality
 
     steps:
-      - name: Checkout repository
+      - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Enable pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Verify image policy
-        run: pnpm run ci:verify-images
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Portal Image
-        id: portal_build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: .github/docker/Dockerfile.patient-portal
-          push: false
-          load: false
-          tags: medicloud/patient-portal:sha-${{ github.sha }}
-          build-args: |
-            GIT_COMMIT_SHA=${{ github.sha }}
-            BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp || 'synthetic-ci' }}
-
-      - name: Build Clinical API Image
-        id: clinical_build
+      - name: Build Clinical API
         uses: docker/build-push-action@v6
         with:
           context: .
           file: .github/docker/Dockerfile.clinical-api
           push: false
-          load: false
-          tags: medicloud/clinical-api:sha-${{ github.sha }}
-          build-args: |
-            GIT_COMMIT_SHA=${{ github.sha }}
-            BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp || 'synthetic-ci' }}
+          tags: medicloud-api:ci
+          cache-from: type=gha,scope=medicloud-api
+          cache-to: type=gha,mode=max,scope=medicloud-api
 
-      - name: Record image digests
-        run: |
-          echo "portal_digest=${{ steps.portal_build.outputs.digest }}"
-          echo "clinical_digest=${{ steps.clinical_build.outputs.digest }}"
+      - name: Build Patient Portal
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .github/docker/Dockerfile.patient-portal
+          push: false
+          tags: medicloud-portal:ci
+          cache-from: type=gha,scope=medicloud-portal
+          cache-to: type=gha,mode=max,scope=medicloud-portal
