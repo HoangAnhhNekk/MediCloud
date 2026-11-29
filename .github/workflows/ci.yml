@@ -70,7 +70,7 @@ jobs:
       - name: Run CI scanner and policy negative-fixture tests
         run: pnpm run ci:test
 
-  immutable-image-build:
+  immutable-images-build:
     name: Immutable Image Build (No Registry Push / No Cloud Deploy)
     needs:
       - quality
