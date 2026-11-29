@@ -1,0 +1,112 @@
+
+name: medicloud-frontend
+
+x-portal-environment: &portal-env
+  NODE_ENV: production
+  MEDICLOUD_ENV: ${MEDICLOUD_ENV:-development}
+
+  HOSTNAME: 0.0.0.0
+
+  CLINICAL_API_BASE_URL: ${CLINICAL_API_BASE_URL:-http://10.100.0.2:4000}
+
+  BFF_ACTOR_SIGNING_SECRET: ${BFF_ACTOR_SIGNING_SECRET:?Required}
+
+  PORTAL_SESSION_SECRET: ${PORTAL_SESSION_SECRET:?Required}
+
+  OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+
+services:
+  patient-portal:
+    image: ${PORTAL_IMAGE:?PORTAL_IMAGE is required}
+    restart: unless-stopped
+
+    environment:
+      <<: *portal-env
+      PORT: 3000
+
+      NEXT_PUBLIC_PORTAL_ROLE: patient
+
+      CLINICAL_API_SERVICE_TOKEN: ${CLINICAL_API_SERVICE_TOKEN:-synthetic-bff-patient}
+
+    expose:
+      - "3000"
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 40s
+
+    networks:
+      - frontend
+
+  staff-portal:
+    image: ${PORTAL_IMAGE:?PORTAL_IMAGE is required}
+    restart: unless-stopped
+
+    environment:
+      <<: *portal-env
+      PORT: 3001
+
+      NEXT_PUBLIC_PORTAL_ROLE: staff
+
+      CLINICAL_API_SERVICE_TOKEN: ${CLINICAL_API_STAFF_TOKEN:-synthetic-bff-staff}
+
+    expose:
+      - "3001"
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 40s
+
+    networks:
+      - frontend
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+
+    ports:
+      - "${WEB_BIND_IP:-127.0.0.1}:80:80"
+      - "${WEB_BIND_IP:-127.0.0.1}:443:443"
+      - "${WEB_BIND_IP:-127.0.0.1}:8443:8443"
+
+    environment:
+      PATIENT_SITE: ${PATIENT_SITE:-https://localhost}
+      STAFF_SITE: ${STAFF_SITE:-https://localhost:8443}
+
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+    depends_on:
+      patient-portal:
+        condition: service_healthy
+      staff-portal:
+        condition: service_healthy
+
+    networks:
+      - frontend
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  frontend:
+    driver: bridge

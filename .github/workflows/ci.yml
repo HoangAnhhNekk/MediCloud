@@ -1,12 +1,17 @@
-name: MediCloud CI Quality, Security & Immutable Image Gate
+
+name: MediCloud CI Quality and Hybrid Cloud Gate
 
 on:
   push:
     branches:
       - main
+      - 'feature/**'
+
   pull_request:
     branches:
       - main
+
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,83 +21,142 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Quality Gate (Contracts, Typecheck, Lint, Tests & Portal Build)
+
+  validate-compose:
+    name: Validate Hybrid Cloud Compose
     runs-on: ubuntu-latest
+
+    env:
+      API_IMAGE: ghcr.io/example/medicloud-api:demo
+      PORTAL_IMAGE: ghcr.io/example/medicloud-portal:demo
+      POSTGRES_PASSWORD: synthetic
+      BFF_ACTOR_SIGNING_SECRET: synthetic-ci-actor-signing-placeholder
+      PORTAL_SESSION_SECRET: synthetic-ci-session-placeholder
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Check Docker version
+        run: |
+          docker version
+          docker compose version
+
+      - name: Validate AWS Compose
+        run: |
+          docker compose -f compose.aws.yml config -q
+
+      - name: Validate OpenStack Compose
+        run: |
+          docker compose -f compose.openstack.yml config -q
+
+  quality:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Enable pnpm
         uses: pnpm/action-setup@v4
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
-      - name: Install locked dependencies
+
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Validate shared contracts (T02)
+
+      - name: Validate shared contracts
         run: pnpm run contracts:validate
+
       - name: TypeScript typecheck
         run: pnpm run typecheck
-      - name: ESLint repository checks
-        run: pnpm run lint && pnpm run ci:lint:all
-      - name: Run Vitest unit and HTTP contract suites
+
+      - name: ESLint checks
+        run: |
+          pnpm run lint
+          pnpm run ci:lint:all
+
+      - name: Unit and contract tests
         run: pnpm test
-      - name: Build Patient & Staff Portal
+
+      - name: Build portals
         run: pnpm run build
-      - name: Run Astryx built doctor check
+
+      - name: Astryx doctor check
         run: pnpm run astryx -- doctor --built apps/patient-portal
 
   security-scan:
-    name: Security Gate
+    name: Security and Supply Chain Gate
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Enable pnpm
         uses: pnpm/action-setup@v4
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
-      - name: Install locked dependencies
+
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run secret & synthetic-only PHI scanner
+
+      - name: Secret and PHI scanner
         run: pnpm run ci:scan:secrets
-      - name: Run lockfile integrity & supply-chain dependency audit
+
+      - name: Dependency integrity audit
         run: pnpm run ci:scan:deps
-      - name: Run npm advisory audit (high/critical)
+
+      - name: Security advisory audit
         run: pnpm audit --audit-level=high
-      - name: Verify immutable Dockerfiles & CI workflow policy
+
+      - name: Verify immutable images
         run: pnpm run ci:verify-images
-      - name: Run CI scanner and policy negative-fixture tests
+
+      - name: Test security policies
         run: pnpm run ci:test
 
-  immutable-images-build:
-    name: Immutable Image Build (No Registry Push / No Cloud Deploy)
+  immutable-image-build:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+
     needs:
       - quality
       - security-scan
-    runs-on: ubuntu-latest
+      - validate-compose
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Enable pnpm
         uses: pnpm/action-setup@v4
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: pnpm
-      - name: Install locked dependencies
+
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Re-verify immutable image policy before build
+
+      - name: Verify image policy
         run: pnpm run ci:verify-images
+
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-      - name: Build Patient & Staff Portal immutable image (SHA-tagged, push disabled)
+
+      - name: Build Portal Image
         id: portal_build
         uses: docker/build-push-action@v6
         with:
@@ -104,7 +168,8 @@ jobs:
           build-args: |
             GIT_COMMIT_SHA=${{ github.sha }}
             BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp || 'synthetic-ci' }}
-      - name: Build Clinical API immutable image (SHA-tagged, push disabled)
+
+      - name: Build Clinical API Image
         id: clinical_build
         uses: docker/build-push-action@v6
         with:
@@ -116,7 +181,8 @@ jobs:
           build-args: |
             GIT_COMMIT_SHA=${{ github.sha }}
             BUILD_TIMESTAMP=${{ github.event.head_commit.timestamp || 'synthetic-ci' }}
-      - name: Record immutable build digests (metadata only)
+
+      - name: Record image digests
         run: |
           echo "portal_digest=${{ steps.portal_build.outputs.digest }}"
           echo "clinical_digest=${{ steps.clinical_build.outputs.digest }}"

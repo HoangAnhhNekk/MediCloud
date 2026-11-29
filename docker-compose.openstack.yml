@@ -1,0 +1,169 @@
+
+name: medicloud-backend
+
+x-database-url: &database-url
+  DATABASE_URL: "postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Required}@postgres:5432/${POSTGRES_DB:-medicloud}?schema=public"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
+      POSTGRES_DB: ${POSTGRES_DB:-medicloud}
+    volumes:
+      - medicloud_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - backend
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend
+
+  db-migrate:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    restart: "no"
+    command:
+      - node
+      - node_modules/prisma/build/index.js
+      - migrate
+      - deploy
+      - --schema
+      - apps/clinical-api/prisma/schema.prisma
+    environment:
+      <<: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  clinical-api:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    restart: unless-stopped
+
+    ports:
+      - "${API_BIND_IP:-10.100.0.2}:4000:4000"
+
+    environment:
+      <<: *database-url
+      NODE_ENV: production
+      MEDICLOUD_ENV: ${MEDICLOUD_ENV:-development}
+
+      HOST: 0.0.0.0
+      PORT: 4000
+
+      REDIS_URL: redis://redis:6379
+
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://localhost,https://localhost:8443}
+
+      BFF_ACTOR_SIGNING_SECRET: ${BFF_ACTOR_SIGNING_SECRET:?Required}
+
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+    networks:
+      - backend
+
+  event-relay:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    restart: unless-stopped
+
+    command:
+      - node
+      - apps/event-relay/dist/event-relay/src/worker.js
+
+    environment:
+      <<: *database-url
+      NODE_ENV: production
+      EVENT_RELAY_POLL_MS: ${EVENT_RELAY_POLL_MS:-3000}
+      EVENT_RELAY_WEBHOOK_URL: ${EVENT_RELAY_WEBHOOK_URL:-}
+
+    depends_on:
+      clinical-api:
+        condition: service_healthy
+
+    networks:
+      - backend
+
+  pg-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Required}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-medicloud}
+
+    volumes:
+      - medicloud_backups:/backups
+
+    entrypoint: ["/bin/sh", "-c"]
+
+    command:
+      - |
+        while true; do
+          pg_dump \
+            -h postgres \
+            -U "$$POSTGRES_USER" \
+            -d "$$POSTGRES_DB" \
+            -Fc \
+            -f "/backups/medicloud-$$(date +%Y%m%d-%H%M%S).dump" &&
+          ls -1t /backups/medicloud-*.dump |
+          tail -n +4 |
+          xargs -r rm -f || true;
+
+          sleep 86400;
+        done
+
+    depends_on:
+      clinical-api:
+        condition: service_healthy
+
+    networks:
+      - backend
+
+volumes:
+  medicloud_pgdata:
+  medicloud_backups:
+
+networks:
+  backend:
+    driver: bridge
