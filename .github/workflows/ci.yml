@@ -91,7 +91,7 @@ jobs:
         run: pnpm run build
 
       - name: Astryx doctor check
-        run: pnpm run astryx -- doctor --built apps/patient-portal
+        run: pnpm run astryx doctor --built apps/patient-portal
 
   security-scan:
     name: Security and Supply Chain Gate
