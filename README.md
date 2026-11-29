@@ -72,9 +72,9 @@ MediCloud/
    ```
    Hệ thống sẽ tự động: khởi tạo PostgreSQL & Redis, chạy `prisma migrate deploy`, bật `clinical-api`, `event-relay`, `patient-portal`, `staff-portal`, `pg-backup` và `caddy` HTTPS.
 
-4. *(Tùy chọn cho môi trường dev/staging)* Nạp dữ liệu danh mục cơ sở y tế, bác sĩ và khung giờ khám ban đầu:
+4. Nếu dùng cơ sở dữ liệu local mới, nạp dữ liệu mẫu để có cơ sở y tế đang hoạt động trước khi đăng ký tài khoản người bệnh:
    ```bash
-   docker compose exec clinical-api node node_modules/tsx/dist/cli.mjs apps/clinical-api/prisma/seed.ts
+   docker compose exec -e ALLOW_SYNTHETIC_SEED=true clinical-api node --experimental-strip-types apps/clinical-api/prisma/seed.ts
    ```
 
 ---
@@ -102,7 +102,7 @@ MediCloud/
    pnpm exec prisma generate --schema apps/clinical-api/prisma/schema.prisma
    ```
 
-4. *(Tùy chọn)* Nạp dữ liệu cơ sở/bác sĩ/lịch khám ban đầu:
+4. Nếu dùng cơ sở dữ liệu local mới, nạp dữ liệu mẫu để có cơ sở y tế đang hoạt động trước khi đăng ký tài khoản người bệnh:
    ```bash
    pnpm run db:seed
    ```

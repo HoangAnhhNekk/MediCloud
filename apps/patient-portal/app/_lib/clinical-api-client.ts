@@ -246,7 +246,13 @@ export async function callClinicalApi<T>(path: string, init: ClinicalApiCallInit
         parsed = {};
       }
 
-      if (response.status >= 500) {
+      const isSignupTenantUnavailable =
+        path === '/v1/auth/signup' &&
+        init.method === 'POST' &&
+        response.status === 503 &&
+        (parsed as ErrorEnvelope | null)?.error?.code === 'tenant_unavailable';
+
+      if (response.status >= 500 && !isSignupTenantUnavailable) {
         if (attempt + 1 < maxAttempts && [502, 503, 504].includes(response.status)) {
           continue;
         }
@@ -267,6 +273,14 @@ export async function callClinicalApi<T>(path: string, init: ClinicalApiCallInit
       circuit.state = 'closed';
       circuit.consecutiveFailures = 0;
       circuit.openedAt = null;
+      if (isSignupTenantUnavailable) {
+        return errorEnvelope(
+          503,
+          'tenant_unavailable',
+          'Chưa có cơ sở y tế đang hoạt động để đăng ký. Vui lòng liên hệ quản trị viên MediCloud.',
+          correlationId,
+        );
+      }
       const replayHeader = response.headers.get('x-idempotent-replay');
       return {
         status: response.status,

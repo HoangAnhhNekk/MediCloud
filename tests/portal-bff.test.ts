@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSyntheticStoreForTests } from '../apps/patient-portal/app/_lib/bff-store';
+import { getUpstreamCircuitMetrics, resetUpstreamCircuitForTests } from '../apps/patient-portal/app/_lib/clinical-api-client';
 import { createRedactedBffLog } from '../apps/patient-portal/app/_lib/redacted-log';
 import {
   SESSION_COOKIE_NAME,
@@ -89,6 +90,42 @@ describe('T08 Patient/Staff Portal BFF', () => {
     );
     expect(cleared.status).toBe(200);
     expect(cleared.headers.get('set-cookie')).toContain('Max-Age=0');
+  });
+
+  it('reports missing signup facilities without opening the upstream circuit', async () => {
+    const upstream = vi.fn().mockImplementation(() =>
+      Promise.resolve(Response.json({ error: { code: 'tenant_unavailable' } }, { status: 503 })),
+    );
+    vi.stubGlobal('fetch', upstream);
+    resetUpstreamCircuitForTests();
+
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const response = await postSession(new Request('http://127.0.0.1:3000/api/bff/session', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'signup',
+            fullName: 'Synthetic Patient',
+            email: 'synthetic-signup@example.test',
+            password: 'synthetic-password-123',
+          }),
+        }));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('set-cookie')).toBeNull();
+        expect(await response.json()).toMatchObject({
+          error: {
+            code: 'tenant_unavailable',
+            message: expect.stringContaining('cơ sở y tế'),
+            correlation_id: response.headers.get('x-correlation-id'),
+          },
+        });
+      }
+      expect(upstream).toHaveBeenCalledTimes(5);
+      expect(getUpstreamCircuitMetrics()).toMatchObject({ state: 'closed', consecutiveFailures: 0 });
+    } finally {
+      vi.unstubAllGlobals();
+      resetUpstreamCircuitForTests();
+    }
   });
 
   it('books slots transactionally, replays identical idempotency keys, and enforces 409 conflicts and capacity', async () => {
