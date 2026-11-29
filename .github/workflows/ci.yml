@@ -45,7 +45,7 @@ jobs:
         run: pnpm run astryx -- doctor --built apps/patient-portal
 
   security-scan:
-    name: Security Gate (Secret/PHI Scan, Supply-Chain Audit & Immutable Image Policy)
+    name: Security Gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
