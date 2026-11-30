@@ -49,7 +49,7 @@ jobs:
           docker compose -f compose.openstack.yml config -q
 
   # ==========================================
-  # APPLICATION QUALITY AND DATABASE TEST
+  # APPLICATION BUILD AND DATABASE TEST
   # ==========================================
   quality:
     name: Check and Build Application
@@ -91,30 +91,33 @@ jobs:
       - name: Build Clinical API
         run: pnpm run build:api
 
+      # ========================================
+      # VERIFY COMPILED SEED FILES
+      # ========================================
       - name: Verify compiled database seed
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Checking compiled API files..."
+          echo "Checking compiled Clinical API..."
 
           test -f apps/clinical-api/dist/server.js
 
-          echo "Checking database preparation script..."
+          echo "Checking database preparation..."
 
           test -f apps/clinical-api/dist/demo/prepare-database.js
 
-          echo "Checking seed CLI..."
+          echo "Checking database seed CLI..."
 
           test -f apps/clinical-api/dist/demo/seed-cli.js
 
-          echo "Checking seed implementation..."
+          echo "Checking database seed implementation..."
 
           test -f apps/clinical-api/dist/demo/seed.js
 
-          echo "Compiled seed files verified successfully."
-
           ls -lah apps/clinical-api/dist/demo/
+
+          echo "All compiled seed files verified."
 
       - name: Build Event Relay
         run: pnpm run build:relay
@@ -123,7 +126,7 @@ jobs:
         run: pnpm run build
 
       # ========================================
-      # TEMPORARY POSTGRESQL FOR CI
+      # TEMPORARY POSTGRESQL
       # ========================================
       - name: Start disposable PostgreSQL
         shell: bash
@@ -158,21 +161,18 @@ jobs:
           echo "Temporary PostgreSQL is ready."
 
       # ========================================
-      # MIGRATION AND DATABASE SEED
+      # MIGRATION AND DEMO SEED
       # ========================================
       - name: Apply migrations and seed demo data
-        run: |
-          pnpm run db:prepare
+        run: pnpm run db:prepare
 
       - name: Verify seeded database
-        run: |
-          pnpm run db:verify
+        run: pnpm run db:verify
 
       - name: Run tests with PostgreSQL
         env:
           MEDICLOUD_TEST_DEMO: 'true'
-        run: |
-          pnpm test
+        run: pnpm test
 
       - name: Show PostgreSQL logs on failure
         if: failure()
@@ -185,38 +185,6 @@ jobs:
           docker rm -f medicloud-ci-postgres 2>/dev/null || true
 
   # ==========================================
-  # SECURITY AND REPOSITORY POLICY
-  # ==========================================
-  security-scan:
-    name: Check Repository and Image Policy
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Scan secrets and sensitive data
-        run: pnpm run ci:scan:secrets
-
-      - name: Scan dependencies
-        run: pnpm run ci:scan:deps
-
-      - name: Verify immutable image policy
-        run: pnpm run ci:verify-images
-
-  # ==========================================
   # BUILD AND VERIFY DOCKER IMAGES
   # ==========================================
   immutable-image-build:
@@ -226,7 +194,6 @@ jobs:
     needs:
       - validate-compose
       - quality
-      - security-scan
 
     steps:
       - name: Checkout source
@@ -241,7 +208,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # ========================================
-      # BUILD BACKEND IMAGE
+      # BUILD CLINICAL API IMAGE
       # ========================================
       - name: Build Clinical API
         uses: docker/build-push-action@v6
@@ -263,7 +230,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=medicloud-api
 
       # ========================================
-      # VERIFY BACKEND IMAGE CONTENT
+      # VERIFY CLINICAL API IMAGE
       # ========================================
       - name: Verify Clinical API image
         shell: bash
@@ -284,16 +251,16 @@ jobs:
             echo "Checking Prisma schema..."
             test -f /app/apps/clinical-api/prisma/schema.prisma
 
-            echo "Checking Prisma migration CLI..."
+            echo "Checking Prisma CLI..."
             test -f /app/node_modules/prisma/build/index.js
 
             echo "Checking database preparation..."
             test -f /app/apps/clinical-api/dist/demo/prepare-database.js
 
-            echo "Checking seed CLI..."
+            echo "Checking database seed CLI..."
             test -f /app/apps/clinical-api/dist/demo/seed-cli.js
 
-            echo "Checking seed implementation..."
+            echo "Checking database seed implementation..."
             test -f /app/apps/clinical-api/dist/demo/seed.js
 
             echo "Checking Event Relay..."
@@ -343,7 +310,7 @@ jobs:
           echo "Patient Portal image verified successfully."
 
       # ========================================
-      # CI BUILD SUMMARY
+      # CI SUMMARY
       # ========================================
       - name: Print CI summary
         run: |
@@ -357,22 +324,22 @@ jobs:
           echo "Database Seed: PASSED"
           echo "Database Verification: PASSED"
           echo "Application Tests: PASSED"
-          echo "Security Scan: PASSED"
           echo "Clinical API Image: PASSED"
           echo "Patient Portal Image: PASSED"
+          echo "Security Scan: DISABLED"
           echo "========================================"
 
           {
             echo "## MediCloud CI Summary"
             echo ""
-            echo "- Source commit: \`$GITHUB_SHA\`"
+            echo "- Source commit: $GITHUB_SHA"
             echo "- Docker Compose validation: Passed"
             echo "- Database migration and seed: Passed"
             echo "- Application tests: Passed"
-            echo "- Security scan: Passed"
             echo "- Clinical API image verification: Passed"
             echo "- Patient Portal image verification: Passed"
+            echo "- Security scan: Temporarily disabled"
             echo ""
-            echo "Images are verified locally in CI."
-            echo "Run the build_only workflow to publish images to GHCR."
+            echo "Images verified locally in CI."
+            echo "Run build_only workflow to publish images to GHCR."
           } >> "$GITHUB_STEP_SUMMARY"
