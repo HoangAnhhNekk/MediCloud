@@ -394,15 +394,6 @@ export async function provisionStaffAccount(
         },
       });
       practitionerId = practitioner.id;
-      const now = new Date();
-      await tx.schedule.create({
-        data: {
-          tenantId: ctx.tenantId,
-          practitionerId: practitioner.id,
-          startsAt: now,
-          endsAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
-        },
-      });
     }
     return {
       userId: user.id,
@@ -465,7 +456,7 @@ export async function publishSlotsForPractitioner(
     schedulingDeps,
     {
       principal,
-      correlationId: `admin-slots-${randomUUID().slice(0, 8)}`,
+      correlationId: randomUUID(),
       requestedTenantId: ctx.tenantId,
     },
     {

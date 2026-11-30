@@ -75,7 +75,7 @@ test('patient books in the browser, staff checks in and completes the visit, the
   await mutation(physician, STAFF, {action: 'complete_encounter', encounterId});
 
   await patient.goto(`${PATIENT}/?tab=records`);
-  await expect(patient.getByText(`HS-${encounterId.slice(-6).toUpperCase()}`, {exact: true}).first()).toBeVisible();
+  await expect(patient.getByText(`HS-${encounterId.slice(-6).toUpperCase()}`)).toBeVisible();
   const records = await workspace(patient, PATIENT, 'records');
   expect(records.data).toEqual(expect.arrayContaining([expect.objectContaining({id: encounterId, status: 'COMPLETED'})]));
   const vitals = await workspace(patient, PATIENT, 'vitals');
@@ -139,7 +139,25 @@ test('guardian delegation, assigned nursing, facility administration and restric
   });
   expect(department.status()).toBe(200);
   const adminView = await admin.request.get(`${STAFF}/api/bff/admin`);
-  expect((await adminView.json()).departments).toEqual(expect.arrayContaining([expect.objectContaining({code: departmentCode})]));
+  const {departments} = await adminView.json();
+  const newDepartment = departments.find((item: {code: string}) => item.code === departmentCode);
+  expect(newDepartment).toBeDefined();
+  const invite = await admin.request.post(`${STAFF}/api/bff/admin`, {
+    data: {
+      action: 'provision_staff', fullName: 'Bác sĩ kiểm thử', email: `synthetic-staff-${randomUUID()}@example.test`,
+      password: password(), role: 'PHYSICIAN', departmentId: newDepartment.id,
+    },
+  });
+  expect(invite.status()).toBe(200);
+  const {practitionerId} = await invite.json();
+  const date = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const publish = await admin.request.post(`${STAFF}/api/bff/admin`, {
+    data: {action: 'publish_slots', practitionerId, date, startHour: 8, endHour: 10, capacity: 2},
+  });
+  expect(publish.status()).toBe(200);
+  const slots = await guardian.request.get(`${PATIENT}/api/bff/slots?doctor_id=${practitionerId}`);
+  expect(slots.status()).toBe(200);
+  expect((await slots.json()).data).toHaveLength(2);
 
   await expect(auditor.getByRole('button', {name: 'Nhật ký kiểm toán'})).toBeVisible();
   await expect(auditor.getByRole('button', {name: 'Hàng đợi phòng khám'})).toHaveCount(0);

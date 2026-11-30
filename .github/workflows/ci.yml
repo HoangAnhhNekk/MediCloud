@@ -88,8 +88,11 @@ jobs:
           docker run -d --name medicloud-ci-postgres \
             -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD -e POSTGRES_DB=medicloud postgres:16-alpine
           timeout 60 bash -c 'until docker exec medicloud-ci-postgres pg_isready -h 127.0.0.1 -U postgres -d medicloud; do sleep 1; done'
-          printf 'DATABASE_URL=%s\nDEMO_ACCOUNT_PASSWORD=%s\n' \
-            "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud?schema=public" "$demo_password" >> "$GITHUB_ENV"
+          docker exec medicloud-ci-postgres createdb -U postgres medicloud_e2e
+          printf 'DATABASE_URL=%s\nDEMO_E2E_DATABASE_URL=%s\nDEMO_ACCOUNT_PASSWORD=%s\n' \
+            "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud?schema=public" \
+            "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud_e2e?schema=public" \
+            "$demo_password" >> "$GITHUB_ENV"
 
       - name: Apply migrations and seed demo data
         run: pnpm run db:prepare
@@ -105,7 +108,26 @@ jobs:
       - name: Test Patient and Staff Portals end to end
         env:
           MEDICLOUD_TEST_DEMO: 'true'
-        run: pnpm run test:e2e
+        run: |
+          export DATABASE_URL="$DEMO_E2E_DATABASE_URL"
+          pnpm run db:prepare
+          pnpm run test:e2e
+
+  security-scan:
+    name: Check repository and image policy
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ci:scan:secrets
+      - run: pnpm run ci:scan:deps
+      - run: pnpm run ci:verify-images
 
   immutable-image-build:
     name: Build Docker Images
@@ -114,6 +136,7 @@ jobs:
     needs:
       - validate-compose
       - quality
+      - security-scan
 
     steps:
       - name: Checkout source
@@ -128,7 +151,8 @@ jobs:
           context: .
           file: .github/docker/Dockerfile.clinical-api
           push: false
-          tags: medicloud-api:ci
+          load: false
+          tags: medicloud/clinical-api:sha-${{ github.sha }}
           cache-from: type=gha,scope=medicloud-api
           cache-to: type=gha,mode=max,scope=medicloud-api
 
@@ -138,6 +162,7 @@ jobs:
           context: .
           file: .github/docker/Dockerfile.patient-portal
           push: false
-          tags: medicloud-portal:ci
+          load: false
+          tags: medicloud/patient-portal:sha-${{ github.sha }}
           cache-from: type=gha,scope=medicloud-portal
           cache-to: type=gha,mode=max,scope=medicloud-portal

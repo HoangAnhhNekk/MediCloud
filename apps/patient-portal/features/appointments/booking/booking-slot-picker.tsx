@@ -33,7 +33,7 @@ export function BookingSlotPicker({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>('');
-  const [viewMonth, setViewMonth] = useState<string>('2026-11');
+  const [viewMonth, setViewMonth] = useState(() => toGmt7DateKey(new Date().toISOString()).slice(0, 7));
 
   useEffect(() => {
     if (!practitionerId) return;

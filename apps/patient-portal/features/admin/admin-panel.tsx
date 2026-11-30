@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect, useId, useState, type CSSProperties, type FormEvent} from 'react';
-import {MC_COLORS} from '@/lib/design-tokens';
+import {MC_COLORS, toGmt7DateKey} from '@/lib/design-tokens';
 
 interface AdminOverviewData {
   departments: Array<{id: string; code: string; name: string}>;
@@ -65,7 +65,7 @@ export function AdminPanel({onUpdated}: {onUpdated?: () => void}) {
   const [departmentId, setDepartmentId] = useState('');
 
   const [slotPractitionerId, setSlotPractitionerId] = useState('');
-  const [slotDate, setSlotDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [slotDate, setSlotDate] = useState(() => toGmt7DateKey(new Date().toISOString()));
   const [slotCapacity, setSlotCapacity] = useState('4');
 
   const deptError = touched.deptName && deptName.trim().length < 2 ? 'Tên khoa/phòng phải có ít nhất 2 ký tự.' : null;

@@ -18,7 +18,8 @@ describe.skipIf(!process.env.DATABASE_URL || process.env.MEDICLOUD_TEST_DEMO !==
 
   it('preserves data changed after provisioning and generates unique future slots', async () => {
     const now = new Date();
-    await seedDemo(prisma, process.env, now);
+    const env = {MEDICLOUD_ENV: process.env.MEDICLOUD_ENV, DEMO_ACCOUNT_PASSWORD: process.env.DEMO_ACCOUNT_PASSWORD};
+    await seedDemo(prisma, env, now);
     const patient = await prisma.user.findUniqueOrThrow({
       where: {email: DEMO_EMAILS.patientB}, include: {patients: {include: {profile: true}}},
     });
@@ -29,17 +30,20 @@ describe.skipIf(!process.env.DATABASE_URL || process.env.MEDICLOUD_TEST_DEMO !==
     await prisma.patientProfile.update({where: {id: profile.id}, data: {careTeamNotes: 'Ghi chú giữ lại sau seed'} });
     await prisma.queueTicket.update({where: {id: queue.id}, data: {status: 'SKIPPED'}});
     await prisma.appointment.update({where: {id: queue.appointmentId}, data: {intakeNote: 'Nội dung giữ lại sau seed'} });
+    const fixtureSlots = {startsAt: {gt: now}, schedule: {practitioner: {user: {
+      subject: {in: ['synthetic-demo-physician', 'synthetic-demo-nurse']},
+    }}}};
     const before = await prisma.appointmentSlot.findMany({
-      where: {startsAt: {gt: now}},
+      where: fixtureSlots,
       select: {id: true, scheduleId: true, startsAt: true, bookedCount: true, capacity: true},
       orderBy: {id: 'asc'},
     });
     expect(before.length).toBeGreaterThan(100);
-    const reseedEnv = {...process.env, DEMO_ACCOUNT_PASSWORD: randomBytes(24).toString('hex')};
+    const reseedEnv = {...env, DEMO_ACCOUNT_PASSWORD: randomBytes(24).toString('hex')};
     const runs = await Promise.all([seedDemo(prisma, reseedEnv, now), seedDemo(prisma, reseedEnv, now)]);
     expect(runs).toEqual([{slotsCreated: 0}, {slotsCreated: 0}]);
     expect(await prisma.appointmentSlot.findMany({
-      where: {startsAt: {gt: now}},
+      where: fixtureSlots,
       select: {id: true, scheduleId: true, startsAt: true, bookedCount: true, capacity: true},
       orderBy: {id: 'asc'},
     })).toEqual(before);
