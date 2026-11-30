@@ -100,6 +100,18 @@ function isAuditOnly(roles: readonly Role[]): boolean {
   return roles.includes('AUDITOR') && !roles.some(role => role !== 'AUDITOR' && STAFF_ROLES.has(role));
 }
 
+async function readStaffCounts(tx: Prisma.TransactionClient, tenantId: string) {
+  const [confirmedAppointments, checkedInAppointments, waitingQueueCount, inServiceQueueCount, openEncounters, completedEncounters] = await Promise.all([
+    tx.appointment.count({where: {tenantId, status: {in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED]}}}),
+    tx.appointment.count({where: {tenantId, checkInStatus: 'CHECKED_IN'}}),
+    tx.queueTicket.count({where: {tenantId, status: {in: [QueueTicketStatus.CHECKED_IN, QueueTicketStatus.WAITING, QueueTicketStatus.CALLED]}}}),
+    tx.queueTicket.count({where: {tenantId, status: QueueTicketStatus.IN_SERVICE}}),
+    tx.encounter.count({where: {tenantId, status: {in: [EncounterStatus.OPEN, EncounterStatus.IN_PROGRESS]}}}),
+    tx.encounter.count({where: {tenantId, status: {in: [EncounterStatus.COMPLETED, EncounterStatus.AMENDED]}}}),
+  ]);
+  return {confirmedAppointments, checkedInAppointments, waitingQueueCount, inServiceQueueCount, openEncounters, completedEncounters};
+}
+
 function initialsFromName(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -353,15 +365,10 @@ export async function queryWorkspaceSlice(
     switch (resource) {
       case 'overview': {
         if (auditOnly) {
-          const [confirmedAppointments, checkedInAppointments, completedEncounters] = await Promise.all([
-            tx.appointment.count({where: {tenantId, status: 'CONFIRMED'}}),
-            tx.appointment.count({where: {tenantId, checkInStatus: 'CHECKED_IN'}}),
-            tx.encounter.count({where: {tenantId, status: {in: ['COMPLETED', 'AMENDED']}}}),
-          ]);
           return {
             resource: 'overview', tenant: resolved.tenant, availableTenants: resolved.availableTenants,
             patients: [], practitioners: [], specialties: [], slots: [],
-            metrics: {confirmedAppointments, checkedInAppointments, completedEncounters},
+            metrics: await readStaffCounts(tx, tenantId),
           };
         }
         const practitioners = await tx.practitioner.findMany({
@@ -450,21 +457,8 @@ export async function queryWorkspaceSlice(
         }
 
         // Staff overview — scoped counts only
-        const [
-          confirmedAppointments,
-          checkedInAppointments,
-          waitingQueueCount,
-          inServiceQueueCount,
-          openEncounters,
-          completedEncounters,
-          activePatients,
-        ] = await Promise.all([
-          tx.appointment.count({where: {tenantId, status: {in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED]}}}),
-          tx.appointment.count({where: {tenantId, checkInStatus: 'CHECKED_IN'}}),
-          tx.queueTicket.count({where: {tenantId, status: {in: [QueueTicketStatus.CHECKED_IN, QueueTicketStatus.WAITING, QueueTicketStatus.CALLED]}}}),
-          tx.queueTicket.count({where: {tenantId, status: QueueTicketStatus.IN_SERVICE}}),
-          tx.encounter.count({where: {tenantId, status: {in: [EncounterStatus.OPEN, EncounterStatus.IN_PROGRESS]}}}),
-          tx.encounter.count({where: {tenantId, status: {in: [EncounterStatus.COMPLETED, EncounterStatus.AMENDED]}}}),
+        const [metrics, activePatients] = await Promise.all([
+          readStaffCounts(tx, tenantId),
           tx.patient.findMany({
             where: {tenantId, status: 'ACTIVE'},
             include: {profile: true},
@@ -486,14 +480,7 @@ export async function queryWorkspaceSlice(
           practitioners: formattedDocs,
           specialties,
           patients: activePatients.map(formatPatientMeta),
-          metrics: {
-            confirmedAppointments,
-            checkedInAppointments,
-            waitingQueueCount,
-            inServiceQueueCount,
-            openEncounters,
-            completedEncounters,
-          },
+          metrics,
         };
       }
 
