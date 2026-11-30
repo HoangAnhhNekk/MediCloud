@@ -92,7 +92,7 @@ jobs:
         run: pnpm run build:api
 
       # ========================================
-      # VERIFY COMPILED SEED FILES
+      # VERIFY COMPILED DATABASE SEED
       # ========================================
       - name: Verify compiled database seed
         shell: bash
@@ -102,22 +102,15 @@ jobs:
           echo "Checking compiled Clinical API..."
 
           test -f apps/clinical-api/dist/server.js
-
-          echo "Checking database preparation..."
-
           test -f apps/clinical-api/dist/demo/prepare-database.js
-
-          echo "Checking database seed CLI..."
-
           test -f apps/clinical-api/dist/demo/seed-cli.js
-
-          echo "Checking database seed implementation..."
-
           test -f apps/clinical-api/dist/demo/seed.js
+
+          echo "===== COMPILED SEED FILES ====="
 
           ls -lah apps/clinical-api/dist/demo/
 
-          echo "All compiled seed files verified."
+          echo "Database seed files verified successfully."
 
       - name: Build Event Relay
         run: pnpm run build:relay
@@ -161,7 +154,7 @@ jobs:
           echo "Temporary PostgreSQL is ready."
 
       # ========================================
-      # MIGRATION AND DEMO SEED
+      # DATABASE MIGRATION AND SEED
       # ========================================
       - name: Apply migrations and seed demo data
         run: pnpm run db:prepare
@@ -185,27 +178,48 @@ jobs:
           docker rm -f medicloud-ci-postgres 2>/dev/null || true
 
   # ==========================================
-  # BUILD AND VERIFY DOCKER IMAGES
+  # BUILD, VERIFY AND PUBLISH DOCKER IMAGES
   # ==========================================
   immutable-image-build:
-    name: Build and Verify Docker Images
+    name: Build Verify and Publish Docker Images
     runs-on: ubuntu-latest
 
     needs:
       - validate-compose
       - quality
 
+    permissions:
+      contents: read
+      packages: write
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
-      - name: Print source commit
-        run: |
-          echo "Building source commit: $GITHUB_SHA"
-          git log -1 --oneline
+        with:
+          persist-credentials: false
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      # ========================================
+      # GENERATE IMAGE NAMES
+      # ========================================
+      - name: Generate image names
+        id: names
+        shell: bash
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          REPO="${REPO,,}"
+
+          echo "api=ghcr.io/$OWNER/$REPO-api" >> "$GITHUB_OUTPUT"
+          echo "portal=ghcr.io/$OWNER/$REPO-portal" >> "$GITHUB_OUTPUT"
+
+          echo "========================================"
+          echo "Source SHA: $GITHUB_SHA"
+          echo "API Image: ghcr.io/$OWNER/$REPO-api"
+          echo "Portal Image: ghcr.io/$OWNER/$REPO-portal"
+          echo "========================================"
 
       # ========================================
       # BUILD CLINICAL API IMAGE
@@ -216,15 +230,20 @@ jobs:
           context: .
           file: .github/docker/Dockerfile.clinical-api
           platforms: linux/amd64
+
           push: false
           load: true
 
           tags: |
-            medicloud/clinical-api:sha-${{ github.sha }}
+            ${{ steps.names.outputs.api }}:sha-${{ github.sha }}
 
           build-args: |
             GIT_COMMIT_SHA=${{ github.sha }}
             BUILD_TIMESTAMP=github-actions
+
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
           cache-from: type=gha,scope=medicloud-api
           cache-to: type=gha,mode=max,scope=medicloud-api
@@ -237,7 +256,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          IMAGE="medicloud/clinical-api:sha-${GITHUB_SHA}"
+          IMAGE="${{ steps.names.outputs.api }}:sha-${GITHUB_SHA}"
 
           echo "Verifying image: $IMAGE"
 
@@ -257,10 +276,10 @@ jobs:
             echo "Checking database preparation..."
             test -f /app/apps/clinical-api/dist/demo/prepare-database.js
 
-            echo "Checking database seed CLI..."
+            echo "Checking seed CLI..."
             test -f /app/apps/clinical-api/dist/demo/seed-cli.js
 
-            echo "Checking database seed implementation..."
+            echo "Checking seed implementation..."
             test -f /app/apps/clinical-api/dist/demo/seed.js
 
             echo "Checking Event Relay..."
@@ -269,13 +288,13 @@ jobs:
             echo "===== DATABASE SEED FILES ====="
             ls -lah /app/apps/clinical-api/dist/demo/
 
-            echo "All required backend files exist."
+            echo "All required Clinical API files exist."
           '
 
           echo "Clinical API image verified successfully."
 
       # ========================================
-      # BUILD FRONTEND IMAGE
+      # BUILD PORTAL IMAGE
       # ========================================
       - name: Build Patient Portal
         uses: docker/build-push-action@v6
@@ -283,36 +302,129 @@ jobs:
           context: .
           file: .github/docker/Dockerfile.patient-portal
           platforms: linux/amd64
+
           push: false
           load: true
 
           tags: |
-            medicloud/patient-portal:sha-${{ github.sha }}
+            ${{ steps.names.outputs.portal }}:sha-${{ github.sha }}
 
           build-args: |
             GIT_COMMIT_SHA=${{ github.sha }}
             BUILD_TIMESTAMP=github-actions
 
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
           cache-from: type=gha,scope=medicloud-portal
           cache-to: type=gha,mode=max,scope=medicloud-portal
 
+      # ========================================
+      # VERIFY PORTAL IMAGE
+      # ========================================
       - name: Verify Patient Portal image
         shell: bash
         run: |
           set -euo pipefail
 
-          IMAGE="medicloud/patient-portal:sha-${GITHUB_SHA}"
+          IMAGE="${{ steps.names.outputs.portal }}:sha-${GITHUB_SHA}"
 
           docker image inspect "$IMAGE" >/dev/null
 
-          docker run --rm --entrypoint node "$IMAGE" --version
+          docker run --rm \
+            --entrypoint node \
+            "$IMAGE" --version
 
           echo "Patient Portal image verified successfully."
 
       # ========================================
-      # CI SUMMARY
+      # LOGIN TO GHCR
+      # ONLY PUBLISH FROM MAIN
+      # ========================================
+      - name: Login to GitHub Container Registry
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ========================================
+      # PUSH VERIFIED CLINICAL API IMAGE
+      # ========================================
+      - name: Push Clinical API image to GHCR
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE="${{ steps.names.outputs.api }}:sha-${GITHUB_SHA}"
+
+          echo "Publishing Clinical API image..."
+
+          docker push "$IMAGE"
+
+          echo "Published API image: $IMAGE"
+
+      # ========================================
+      # PUSH VERIFIED PORTAL IMAGE
+      # ========================================
+      - name: Push Portal image to GHCR
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IMAGE="${{ steps.names.outputs.portal }}:sha-${GITHUB_SHA}"
+
+          echo "Publishing Portal image..."
+
+          docker push "$IMAGE"
+
+          echo "Published Portal image: $IMAGE"
+
+      # ========================================
+      # VERIFY PUBLISHED IMAGES
+      # ========================================
+      - name: Verify published Docker images
+        id: published
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          API_IMAGE="${{ steps.names.outputs.api }}:sha-${GITHUB_SHA}"
+          PORTAL_IMAGE="${{ steps.names.outputs.portal }}:sha-${GITHUB_SHA}"
+
+          echo "===== API IMAGE ====="
+          docker buildx imagetools inspect "$API_IMAGE"
+
+          echo "===== PORTAL IMAGE ====="
+          docker buildx imagetools inspect "$PORTAL_IMAGE"
+
+          API_DIGEST=$(docker buildx imagetools inspect "$API_IMAGE" \
+            --format '{{json .Manifest.Digest}}' | tr -d '"')
+
+          PORTAL_DIGEST=$(docker buildx imagetools inspect "$PORTAL_IMAGE" \
+            --format '{{json .Manifest.Digest}}' | tr -d '"')
+
+          [[ "$API_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$PORTAL_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+          echo "api_digest=$API_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "portal_digest=$PORTAL_DIGEST" >> "$GITHUB_OUTPUT"
+
+          echo "API Digest: $API_DIGEST"
+          echo "Portal Digest: $PORTAL_DIGEST"
+
+          echo "Both Docker images published successfully."
+
+      # ========================================
+      # CI BUILD AND PUBLISH SUMMARY
       # ========================================
       - name: Print CI summary
+        shell: bash
         run: |
           echo "========================================"
           echo "MediCloud CI completed successfully"
@@ -324,22 +436,58 @@ jobs:
           echo "Database Seed: PASSED"
           echo "Database Verification: PASSED"
           echo "Application Tests: PASSED"
-          echo "Clinical API Image: PASSED"
-          echo "Patient Portal Image: PASSED"
+          echo "Clinical API Image: VERIFIED"
+          echo "Portal Image: VERIFIED"
           echo "Security Scan: DISABLED"
           echo "========================================"
 
           {
             echo "## MediCloud CI Summary"
             echo ""
-            echo "- Source commit: $GITHUB_SHA"
-            echo "- Docker Compose validation: Passed"
-            echo "- Database migration and seed: Passed"
-            echo "- Application tests: Passed"
-            echo "- Clinical API image verification: Passed"
-            echo "- Patient Portal image verification: Passed"
-            echo "- Security scan: Temporarily disabled"
+            echo "### Source Commit"
             echo ""
-            echo "Images verified locally in CI."
-            echo "Run build_only workflow to publish images to GHCR."
+            echo "$GITHUB_SHA"
+            echo ""
+            echo "### Test Results"
+            echo ""
+            echo "- Docker Compose: Passed"
+            echo "- TypeScript: Passed"
+            echo "- Database Migration: Passed"
+            echo "- Database Seed: Passed"
+            echo "- Database Verification: Passed"
+            echo "- Application Tests: Passed"
+            echo "- Clinical API Image: Verified"
+            echo "- Portal Image: Verified"
+            echo "- Security Scan: Temporarily disabled"
+
+            if [ "$GITHUB_REF" = "refs/heads/main" ] && \
+               [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+
+              echo ""
+              echo "### Published Docker Images"
+              echo ""
+              echo "- API: ${{ steps.names.outputs.api }}:sha-${GITHUB_SHA}"
+              echo "- Portal: ${{ steps.names.outputs.portal }}:sha-${GITHUB_SHA}"
+
+              echo ""
+              echo "### Immutable Image References"
+              echo ""
+              echo "- API: ${{ steps.names.outputs.api }}@${{ steps.published.outputs.api_digest }}"
+              echo "- Portal: ${{ steps.names.outputs.portal }}@${{ steps.published.outputs.portal_digest }}"
+
+              echo ""
+              echo "### Ready for Deployment"
+              echo ""
+              echo "Copy the following Source SHA into MediCloud-Deploy:"
+              echo ""
+              echo "$GITHUB_SHA"
+              echo ""
+              echo "Both images are available on GHCR."
+
+            else
+              echo ""
+              echo "Images were built and verified but not published."
+              echo "Publishing is restricted to main."
+            fi
+
           } >> "$GITHUB_STEP_SUMMARY"
