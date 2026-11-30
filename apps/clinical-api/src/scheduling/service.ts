@@ -4,6 +4,7 @@ import {setTransactionTenantContext, type RlsSqlExecutor} from '../db/tenant-rls
 import {authorize} from '../security/authorization.js';
 import type {AuthenticatedPrincipal, Role} from '../security/types.js';
 import {validateEventEnvelope} from './event-validation.js';
+import {lockPractitionerSchedule} from './schedule-lock.js';
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
@@ -916,6 +917,7 @@ export async function publishDoctorSlots(
     await applyRlsIfSupported(tx, tenantId);
     const practitioner = await tx.practitioner.findFirst({where: {id: input.practitionerId, tenantId}});
     if (!practitioner) throw new SchedulingError(404, 'practitioner_not_found', 'practitioner not found');
+    await lockPractitionerSchedule(tx, practitioner.id);
 
     const overlapping = await tx.schedule.findFirst({
       where: {

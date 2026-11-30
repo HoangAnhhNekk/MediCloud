@@ -35,7 +35,7 @@ export async function GET(
 
   const role = resolvePortalRole(request);
   const session = readSessionFromRequest(request);
-  if (!session && process.env.NODE_ENV !== 'test') {
+  if (!session) {
     return NextResponse.json(
       {
         error: {

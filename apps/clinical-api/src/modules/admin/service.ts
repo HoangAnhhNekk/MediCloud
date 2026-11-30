@@ -237,7 +237,7 @@ export async function revokeGuardianDelegation(
 }
 
 function assertStaffAccess(roles: readonly MembershipRole[]) {
-  if (!roles.some((r) => STAFF_ROLES.has(r))) {
+  if (!roles.some((r) => r === 'RECEPTIONIST' || r === 'PHYSICIAN' || r === 'NURSE')) {
     throw new DomainModuleError(403, 'staff_role_required', 'Chỉ nhân viên y tế được cấp quyền mới thực hiện được thao tác quản trị.');
   }
 }

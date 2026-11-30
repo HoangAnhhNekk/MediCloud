@@ -96,6 +96,10 @@ const AUDIT_ACTION_DISPLAY: Record<string, string> = {
 
 const STAFF_ROLES = new Set<Role>(['RECEPTIONIST', 'PHYSICIAN', 'NURSE', 'AUDITOR']);
 
+function isAuditOnly(roles: readonly Role[]): boolean {
+  return roles.includes('AUDITOR') && !roles.some(role => role !== 'AUDITOR' && STAFF_ROLES.has(role));
+}
+
 function initialsFromName(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -336,6 +340,10 @@ export async function queryWorkspaceSlice(
     requestedPatientId: params.patientId ?? context.requestedPatientId,
   });
   const tenantId = resolved.tenant.id;
+  const auditOnly = context.role === 'staff' && isAuditOnly(resolved.principal.roles);
+  if (auditOnly && resource !== 'overview' && resource !== 'audit') {
+    throw new WorkspaceAccessError(403, 'role_action_denied', 'Tài khoản kiểm toán chỉ có quyền xem số liệu tổng hợp và nhật ký.');
+  }
   const limit = clampLimit(params.limit, 25);
   const {from, to} = parseBoundedDates(params.from, params.to);
 
@@ -344,6 +352,18 @@ export async function queryWorkspaceSlice(
 
     switch (resource) {
       case 'overview': {
+        if (auditOnly) {
+          const [confirmedAppointments, checkedInAppointments, completedEncounters] = await Promise.all([
+            tx.appointment.count({where: {tenantId, status: 'CONFIRMED'}}),
+            tx.appointment.count({where: {tenantId, checkInStatus: 'CHECKED_IN'}}),
+            tx.encounter.count({where: {tenantId, status: {in: ['COMPLETED', 'AMENDED']}}}),
+          ]);
+          return {
+            resource: 'overview', tenant: resolved.tenant, availableTenants: resolved.availableTenants,
+            patients: [], practitioners: [], specialties: [], slots: [],
+            metrics: {confirmedAppointments, checkedInAppointments, completedEncounters},
+          };
+        }
         const practitioners = await tx.practitioner.findMany({
           where: {tenantId},
           include: {user: {select: {subject: true, status: true}}, department: {select: {name: true}}},
@@ -849,17 +869,17 @@ export async function queryWorkspaceSlice(
 }
 
 export async function getUnifiedDashboardView(prisma: PrismaClient, options: WorkspaceQueryContext) {
-  const [overview, appts, recs, vitals, audit] = await Promise.all([
-    queryWorkspaceSlice(prisma, options, 'overview', {limit: 20}),
-    queryWorkspaceSlice(prisma, options, 'appointments', {limit: 30}),
-    queryWorkspaceSlice(prisma, options, 'records', {limit: 20}),
-    queryWorkspaceSlice(prisma, options, 'vitals', {limit: 30}),
-    queryWorkspaceSlice(prisma, options, 'audit', {limit: 15}),
-  ]);
-  const queue =
-    options.role === 'staff' ? await queryWorkspaceSlice(prisma, options, 'queue', {limit: 30}) : null;
-
+  const overview = await queryWorkspaceSlice(prisma, options, 'overview', {limit: 20});
   const ov = overview as Record<string, unknown>;
+  const activeTenant = overview.availableTenants?.find(tenant => tenant.id === overview.tenant.id);
+  const auditOnly = options.role === 'staff' && isAuditOnly(activeTenant?.roles ?? []);
+  const [appts, recs, vitals, audit, queue] = await Promise.all([
+    auditOnly ? null : queryWorkspaceSlice(prisma, options, 'appointments', {limit: 30}),
+    auditOnly ? null : queryWorkspaceSlice(prisma, options, 'records', {limit: 20}),
+    auditOnly ? null : queryWorkspaceSlice(prisma, options, 'vitals', {limit: 30}),
+    queryWorkspaceSlice(prisma, options, 'audit', {limit: 15}),
+    options.role === 'staff' && !auditOnly ? queryWorkspaceSlice(prisma, options, 'queue', {limit: 30}) : null,
+  ]);
   const practitioners = (ov.practitioners as Array<Record<string, unknown>>) ?? [];
   const availableSlots =
     (ov.slots as Array<Record<string, unknown>>) ??
@@ -895,10 +915,10 @@ export async function getUnifiedDashboardView(prisma: PrismaClient, options: Wor
     practitioners,
     specialties: ov.specialties ?? [],
     slots: availableSlots,
-    appointments: appts.data,
+    appointments: appts?.data ?? [],
     queueTickets: queue?.data ?? [],
-    encounters: recs.data,
-    observations: vitals.data,
+    encounters: recs?.data ?? [],
+    observations: vitals?.data ?? [],
     auditEvents: audit.data,
     metrics: ov.metrics ?? {},
   };

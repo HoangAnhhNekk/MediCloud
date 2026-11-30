@@ -20,6 +20,6 @@
       "@/*": ["./apps/patient-portal/*"]
     }
   },
-  "include": ["tools/medicloud-agent-company/src/**/*.ts", "tests/**/*.ts", "vitest.config.ts", "apps/patient-portal/**/*.ts", "apps/patient-portal/**/*.tsx", "apps/patient-portal/.next/types/**/*.ts"],
+  "include": ["tools/medicloud-agent-company/src/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts", "playwright.config.ts", "vitest.config.ts", "apps/patient-portal/**/*.ts", "apps/patient-portal/**/*.tsx", "apps/patient-portal/.next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

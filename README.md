@@ -14,7 +14,7 @@ MediCloud là hệ thống quản lý khám chữa bệnh và cổng thông tin 
 
 ### Cổng Bệnh nhân (`http://localhost:3000`)
 - **Tổng quan**: Thống kê lịch hẹn sắp tới, ca khám hoàn tất, chỉ số sinh hiệu, khung giờ đang mở và đội ngũ bác sĩ theo cơ sở y tế.
-- **Đặt lịch khám 3 bước**: Chọn bác sĩ/chuyên khoa → chọn ngày & khung giờ còn trống → nhập hình thức khám, lý do và ghi chú. Hỗ trợ đổi lịch, hủy lịch và check-in trực tuyến.
+- **Đặt lịch khám 3 bước**: Chọn bác sĩ/chuyên khoa → chọn ngày & khung giờ còn trống → nhập hình thức khám, lý do và ghi chú. Người bệnh có thể đổi hoặc hủy lịch. Nhân viên tiếp nhận và check-in trên Staff Portal.
 - **Hồ sơ & Kết quả**: Tra cứu lịch sử ca khám đã hoàn tất và nhận xét của bác sĩ.
 - **Chỉ số sinh hiệu**: Theo dõi lịch sử đo và biểu đồ diễn biến huyết áp, nhịp tim, thân nhiệt.
 - **Hồ sơ & Bảo mật**: Tự cập nhật họ tên, nhóm máu, tiền sử dị ứng, ghi chú điều trị (`PatientProfile`), ủy quyền/thu hồi quyền cho người thân (`GuardianDelegation`), xác minh email và đổi mật khẩu.
@@ -65,16 +65,14 @@ MediCloud/
    cd MediCloud
    cp .env.example .env
    ```
-2. Chỉnh sửa `.env` (nếu cần đổi mật khẩu PostgreSQL hoặc cấu hình domain/OIDC cho production).
+2. Trong `.env` của môi trường local demo, đặt `MEDICLOUD_ENV=development`, `MEDICLOUD_SEED_DEMO=true` và cấp `DEMO_ACCOUNT_PASSWORD` qua cấu hình riêng. Giá trị phải có từ 12 đến 128 ký tự.
 3. Build và khởi chạy toàn bộ hệ thống chỉ với 1 lệnh:
    ```bash
    docker compose up -d --build
    ```
-   Hệ thống sẽ tự động: khởi tạo PostgreSQL & Redis, chạy `prisma migrate deploy`, bật `clinical-api`, `event-relay`, `patient-portal`, `staff-portal`, `pg-backup` và `caddy` HTTPS.
-
-4. Nếu dùng cơ sở dữ liệu local mới, nạp dữ liệu mẫu để có cơ sở y tế đang hoạt động trước khi đăng ký tài khoản người bệnh:
+   `db-migrate` chạy `prisma migrate deploy` rồi nạp dữ liệu mẫu trước khi Clinical API khởi động. Để bổ sung lịch còn thiếu cho một môi trường demo đang chạy, chạy lại cùng bước chuẩn bị:
    ```bash
-   docker compose exec -e ALLOW_SYNTHETIC_SEED=true clinical-api node --experimental-strip-types apps/clinical-api/prisma/seed.ts
+   docker compose run --rm db-migrate
    ```
 
 ---
@@ -91,38 +89,33 @@ MediCloud/
    pnpm install --frozen-lockfile
    ```
 
-2. Tạo tệp `.env` từ mẫu và cập nhật `DATABASE_URL` trỏ tới PostgreSQL local của bạn:
+2. Tạo `.env` từ mẫu, cấu hình `DATABASE_URL` của PostgreSQL local và bật demo như ở phần Docker Compose:
    ```bash
    cp .env.example .env
    ```
 
-3. Chạy migration và sinh Prisma Client:
+3. Sinh Prisma Client, build backend rồi chạy migration và seed:
    ```bash
-   pnpm run db:migrate:deploy
    pnpm exec prisma generate --schema apps/clinical-api/prisma/schema.prisma
+   pnpm run build:api
+   pnpm run db:prepare
    ```
 
-4. Nếu dùng cơ sở dữ liệu local mới, nạp dữ liệu mẫu để có cơ sở y tế đang hoạt động trước khi đăng ký tài khoản người bệnh:
-   ```bash
-   pnpm run db:seed
-   ```
-
-5. Build và khởi chạy các dịch vụ trên 3 terminal riêng biệt:
+4. Build và khởi chạy các dịch vụ trên 3 terminal riêng biệt:
    - **Terminal 1 — Clinical API (`:4000`)**:
      ```bash
-     pnpm run build:api
-     pnpm run start:api
+     node --env-file=.env apps/clinical-api/dist/server.js
      ```
      *(Hoặc chạy chế độ dev reload: `pnpm run dev:api`)*
    - **Terminal 2 — Patient Portal (`:3000`)**:
      ```bash
      pnpm run build
-     pnpm run start:patient
+     node --env-file=.env node_modules/next/dist/bin/next start apps/patient-portal -p 3000
      ```
      *(Hoặc chế độ dev: `pnpm run dev:patient`)*
    - **Terminal 3 — Staff Portal (`:3001`)**:
      ```bash
-     NEXT_PUBLIC_PORTAL_ROLE=staff CLINICAL_API_BASE_URL=http://127.0.0.1:4000 pnpm run start:staff
+     node --env-file=.env node_modules/next/dist/bin/next start apps/patient-portal -p 3001
      ```
      *(Hoặc chế độ dev: `NEXT_PUBLIC_PORTAL_ROLE=staff CLINICAL_API_BASE_URL=http://127.0.0.1:4000 pnpm run dev:staff`)*
 
@@ -136,7 +129,32 @@ MediCloud/
 
 ---
 
-## 5. Kiểm thử & Đánh giá hiệu năng
+## 5. Tài khoản và kịch bản demo
+
+Các tài khoản dùng mật khẩu `DEMO_ACCOUNT_PASSWORD` lúc được tạo. Cấp mật khẩu qua kênh riêng cho người trình diễn. Seed chạy lại giữ nguyên mật khẩu, quyền đã bị thu hồi và thay đổi nghiệp vụ.
+
+| Cổng | Email | Vai trò và chức năng có thể trình diễn |
+| --- | --- | --- |
+| Patient A | `demo.patient@example.test` | Đặt, đổi và hủy lịch. Xem kết quả khám, sinh hiệu và hồ sơ cá nhân |
+| Patient A | `demo.guardian@example.test` | Xem lịch và kết quả người bệnh đã ủy quyền |
+| Patient B | `demo.patient-b@example.test` | Xem hồ sơ của cơ sở B để kiểm tra cách ly giữa hai cơ sở |
+| Staff A | `demo.receptionist@example.test` | Check-in, điều phối lượt khám, xử lý lịch hẹn |
+| Staff A | `demo.physician@example.test` | Khám ca được phân công, ghi và hiệu chỉnh sinh hiệu, hoàn tất hồ sơ |
+| Staff A | `demo.nurse@example.test` | Tiếp nhận và ghi sinh hiệu cho ca được phân công tại khu điều dưỡng |
+| Staff A | `demo.auditor@example.test` | Xem số liệu tổng hợp và nhật ký kiểm toán |
+| Staff A | `demo.admin@example.test` | Tạo khoa, cấp tài khoản nhân viên và công bố lịch. Tài khoản dùng vai trò `RECEPTIONIST` hiện hữu |
+
+Để trình diễn liền mạch, đăng nhập người bệnh và đặt lịch với bác sĩ Phạm Minh Khang. Mở Staff Portal trong một phiên trình duyệt riêng để lễ tân check-in và gọi bệnh nhân. Đăng nhập bác sĩ để bắt đầu khám, lưu sinh hiệu và hoàn tất ca. Quay về Patient Portal để mở **Hồ sơ & Kết quả** và **Chỉ số sinh hiệu**. Có sẵn các ca đã hoàn tất và hàng đợi `DEMO-WAITING-PHYSICIAN`, `DEMO-WAITING-NURSE` để vào thẳng phần khám. Sau khi xử lý các lượt mẫu này, đặt lịch mới để trình diễn lại.
+
+Seed tạo lịch còn thiếu trong 14 ngày theo giờ Việt Nam. Chạy lại với `pnpm run db:seed` sau `pnpm run build:api`, hoặc chạy lại `db-migrate` trong Docker để nối dài lịch. Tài khoản, lịch đã đặt, hồ sơ và nhật ký hiện có được giữ lại.
+
+### Triển khai Hybrid Cloud
+
+GitHub Actions build image Clinical API và Portal. CD ở `MediCloud-Deploy` dùng digest của các image đó, với Portal trên AWS EC2 và Clinical API/PostgreSQL trên OpenStack nối qua WireGuard. Cấu hình `db-migrate` bên OpenStack lấy từ `compose.openstack.yml` của phiên bản ứng dụng đã chọn. Entrypoint `node apps/clinical-api/dist/demo/prepare-database.js` chạy migration trước, sau đó seed khi đủ điều kiện. Clinical API chờ `db-migrate` thành công.
+
+Đặt `MEDICLOUD_ENV=demo` hoặc `development` và `MEDICLOUD_SEED_DEMO=true` trong cấu hình OpenStack của môi trường demo. Cấp `DEMO_ACCOUNT_PASSWORD` qua tệp môi trường bảo vệ trên máy OpenStack hoặc cơ chế secret hiện có của CD. Chỉ container `db-migrate` nhận mật khẩu demo. Với `MEDICLOUD_ENV=production`, bước chuẩn bị chỉ chạy migration. AWS dùng địa chỉ Clinical API qua WireGuard để phục vụ cả hai portal.
+
+## 6. Kiểm thử & Đánh giá hiệu năng
 
 ```bash
 # Chạy toàn bộ 11 cổng kiểm tra CI (contracts, secret scan, lint, typecheck, test, build, astryx doctor)
@@ -144,6 +162,10 @@ pnpm run ci:dry-run
 
 # Chạy bộ unit + integration test với PostgreSQL (cần biến môi trường DATABASE_URL)
 pnpm test
+
+# Sau khi build API/Portal và chạy db:prepare trên PostgreSQL local dành riêng cho kiểm thử
+pnpm exec playwright install chromium
+MEDICLOUD_TEST_DEMO=true pnpm run test:e2e
 
 # Kiểm tra query plan PostgreSQL dưới RLS và benchmark tải đồng thời
 pnpm run perf:explain

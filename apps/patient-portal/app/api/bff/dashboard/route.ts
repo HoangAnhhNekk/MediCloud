@@ -12,10 +12,18 @@ function resolvePortalRole(request: Request): 'patient' | 'staff' {
   return host.includes(':3001') ? 'staff' : 'patient';
 }
 
+function unauthorized(correlationId: string) {
+  return NextResponse.json(
+    {error: {code: 'unauthorized', message: 'Vui lòng đăng nhập.', correlation_id: correlationId}},
+    {status: 401, headers: {'x-correlation-id': correlationId, 'cache-control': 'no-store'}},
+  );
+}
+
 export async function GET(request: Request) {
   const role = resolvePortalRole(request);
   const correlationId = buildCorrelationId(request.headers.get('x-correlation-id'));
   const session = readSessionFromRequest(request);
+  if (!session) return unauthorized(correlationId);
   const reqUrl = new URL(request.url);
   const tenantCode =
     request.headers.get('x-tenant-id') ?? reqUrl.searchParams.get('tenantCode') ?? undefined;
@@ -45,6 +53,7 @@ export async function POST(request: Request) {
   const role = resolvePortalRole(request);
   const correlationId = buildCorrelationId(request.headers.get('x-correlation-id'));
   const session = readSessionFromRequest(request);
+  if (!session) return unauthorized(correlationId);
   const tenantCode = request.headers.get('x-tenant-id') ?? undefined;
 
   let body: unknown;

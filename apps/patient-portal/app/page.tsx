@@ -58,6 +58,13 @@ export default async function Home({
   const portalRole: 'patient' | 'staff' =
     envRole === 'staff' || host.includes(':3001') ? 'staff' : 'patient'
   const initialTab = resolveInitialTab(resolvedParams?.tab, portalRole)
+  const auditOnly = portalRole === 'staff' && session.role === 'AUDITOR'
 
-  return <HealthDashboard portalRole={portalRole} initialTab={initialTab} />
+  return (
+    <HealthDashboard
+      portalRole={portalRole}
+      auditOnly={auditOnly}
+      initialTab={auditOnly && initialTab !== 'activity' ? 'overview' : initialTab}
+    />
+  )
 }

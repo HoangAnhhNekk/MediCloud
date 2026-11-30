@@ -3,6 +3,8 @@ tools/medicloud-agent-company/dist/
 .medicloud/agent-company/runtime/*
 !.medicloud/agent-company/runtime/.gitkeep
 coverage/
+playwright-report/
+test-results/
 .vitest/
 .next/
 .next-staff/

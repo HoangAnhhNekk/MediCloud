@@ -51,9 +51,10 @@ interface HealthDashboardProps {
   portalRole?: 'patient' | 'staff';
   role?: 'patient' | 'staff';
   initialTab?: NavKey;
+  auditOnly?: boolean;
 }
 
-export function HealthDashboard({portalRole, role, initialTab = 'overview'}: HealthDashboardProps) {
+export function HealthDashboard({portalRole, role, initialTab = 'overview', auditOnly: auditOnlyAtLogin = false}: HealthDashboardProps) {
   const effectiveRole = portalRole ?? role ?? 'patient';
   const normalizedInitial: NavKey = initialTab === 'activity' ? 'audit' : initialTab;
   const [activeTab, setActiveTabState] = useState<NavKey>(normalizedInitial);
@@ -96,6 +97,12 @@ export function HealthDashboard({portalRole, role, initialTab = 'overview'}: Hea
     runMutation,
   } = useWorkspaceData(effectiveRole, activeResource);
 
+  const overview = slices.overview;
+  const tenantRoles = overview?.availableTenants.find(tenant => tenant.id === overview.tenant.id)?.roles;
+  const auditOnly = effectiveRole === 'staff' && (tenantRoles
+    ? tenantRoles.includes('AUDITOR') && !tenantRoles.some(role => ['PHYSICIAN', 'RECEPTIONIST', 'NURSE'].includes(role))
+    : auditOnlyAtLogin);
+
   const navItems = useMemo(
     () => [
       {key: 'overview' as const, label: 'Tổng quan', icon: HomeIcon},
@@ -118,11 +125,10 @@ export function HealthDashboard({portalRole, role, initialTab = 'overview'}: Hea
       ...(effectiveRole === 'staff'
         ? [{key: 'admin' as const, label: 'Quản trị cơ sở', icon: Cog6ToothIcon}]
         : []),
-    ],
-    [effectiveRole],
+    ].filter(item => !auditOnly || item.key === 'overview' || item.key === 'audit'),
+    [effectiveRole, auditOnly],
   );
 
-  const overview = slices.overview;
   const apptFilters = filters.appointments ?? {};
 
   async function handleAction(key: string, body: Record<string, unknown>, successMsg?: string) {
@@ -292,7 +298,7 @@ export function HealthDashboard({portalRole, role, initialTab = 'overview'}: Hea
                 </span>
               </section>
 
-              <button
+              {!auditOnly && <button
                 type="button"
                 disabled={!overview}
                 onClick={() => {
@@ -315,7 +321,7 @@ export function HealthDashboard({portalRole, role, initialTab = 'overview'}: Hea
               >
                 <PlusIcon style={{width: 17, height: 17}} />
                 <span>Đặt lịch khám mới</span>
-              </button>
+              </button>}
             </header>
 
             {error && (
@@ -362,6 +368,7 @@ export function HealthDashboard({portalRole, role, initialTab = 'overview'}: Hea
                 {activeTab === 'overview' && overview && (
                   <OverviewPanel
                     role={effectiveRole}
+                    auditOnly={auditOnly}
                     overview={overview}
                     onOpenBooking={() => {
                       setModalError(null);

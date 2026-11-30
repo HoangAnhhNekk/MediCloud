@@ -56,9 +56,12 @@ services:
       context: .
       dockerfile: .github/docker/Dockerfile.clinical-api
     restart: "no"
-    command: ["node", "node_modules/prisma/build/index.js", "migrate", "deploy", "--schema", "apps/clinical-api/prisma/schema.prisma"]
+    command: ["node", "apps/clinical-api/dist/demo/prepare-database.js"]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-synthetic}@postgres:5432/${POSTGRES_DB:-medicloud}?schema=public
+      MEDICLOUD_ENV: ${MEDICLOUD_ENV:-}
+      MEDICLOUD_SEED_DEMO: ${MEDICLOUD_SEED_DEMO:-false}
+      DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

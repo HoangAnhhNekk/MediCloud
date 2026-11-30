@@ -129,8 +129,9 @@ export async function listSlotsForPortal(
     return errorResponse(400, 'doctor_id_required', 'Vui lòng chọn bác sĩ trước khi tải khung giờ.', correlationId, mode);
   }
   if (mode === 'upstream') {
+    const query = new URLSearchParams({doctor_id: doctorId, from: new Date().toISOString()});
     const res = await callClinicalApi<{data: Slot[]; correlation_id: string}>(
-      `/v1/slots?doctor_id=${encodeURIComponent(doctorId)}`,
+      `/v1/slots?${query}`,
       {method: 'GET', correlationId, session},
     );
     return {...res, mode: 'upstream'};

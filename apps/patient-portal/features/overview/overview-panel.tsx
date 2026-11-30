@@ -18,11 +18,12 @@ import {
 interface OverviewPanelProps {
   role: 'patient' | 'staff';
   overview: WorkspaceOverviewData;
+  auditOnly?: boolean;
   onOpenBooking: () => void;
   onNavigate: (tab: 'appointments' | 'queue' | 'records' | 'vitals' | 'audit') => void;
 }
 
-export function OverviewPanel({role, overview, onOpenBooking, onNavigate}: OverviewPanelProps) {
+export function OverviewPanel({role, overview, auditOnly = false, onOpenBooking, onNavigate}: OverviewPanelProps) {
   const m = overview.metrics;
 
   return (
@@ -42,13 +43,13 @@ export function OverviewPanel({role, overview, onOpenBooking, onNavigate}: Overv
       >
         <section style={{display: 'grid', gap: '6px', maxWidth: '520px'}}>
           <span style={{fontSize: '12px', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: MC_COLORS.brandPrimary}}>
-            {role === 'staff' ? 'Không gian điều hành lâm sàng' : 'Hệ sinh thái chăm sóc sức khỏe số'}
+            {auditOnly ? 'Kiểm toán cơ sở' : role === 'staff' ? 'Không gian điều hành lâm sàng' : 'Hệ sinh thái chăm sóc sức khỏe số'}
           </span>
           <h2 style={{margin: 0, fontSize: '20px', fontWeight: 700, color: MC_COLORS.textInk}}>
             {overview.tenant.name}
           </h2>
           <p style={{margin: 0, fontSize: '13px', color: MC_COLORS.textMuted}}>
-            {role === 'staff'
+            {auditOnly ? 'Xem số liệu tổng hợp và nhật ký hoạt động của cơ sở.' : role === 'staff'
               ? 'Quản lý hàng đợi khám bệnh, ghi nhận chỉ số sinh hiệu và đồng bộ hồ sơ chuẩn y tế.'
               : 'Theo dõi lịch hẹn, hồ sơ khám bệnh và chỉ số sức khỏe cá nhân mọi lúc, mọi nơi.'}
           </p>
@@ -156,7 +157,7 @@ export function OverviewPanel({role, overview, onOpenBooking, onNavigate}: Overv
         </article>
       )}
 
-      <section
+      {!auditOnly && <section
         style={{
           display: 'grid',
           gap: '16px',
@@ -262,7 +263,7 @@ export function OverviewPanel({role, overview, onOpenBooking, onNavigate}: Overv
             ))}
           </ul>
         </article>
-      </section>
+      </section>}
     </section>
   );
 }

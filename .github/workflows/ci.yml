@@ -47,7 +47,8 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/medicloud?schema=public
+      MEDICLOUD_ENV: development
+      MEDICLOUD_SEED_DEMO: 'true'
 
     steps:
       - name: Checkout source
@@ -74,7 +75,37 @@ jobs:
         run: pnpm run typecheck
 
       - name: Build application
-        run: pnpm run build
+        run: |
+          pnpm run build:api
+          pnpm run build
+
+      - name: Start disposable PostgreSQL
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          demo_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          echo "::add-mask::$demo_password"
+          docker run -d --name medicloud-ci-postgres \
+            -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD -e POSTGRES_DB=medicloud postgres:16-alpine
+          timeout 60 bash -c 'until docker exec medicloud-ci-postgres pg_isready -h 127.0.0.1 -U postgres -d medicloud; do sleep 1; done'
+          printf 'DATABASE_URL=%s\nDEMO_ACCOUNT_PASSWORD=%s\n' \
+            "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud?schema=public" "$demo_password" >> "$GITHUB_ENV"
+
+      - name: Apply migrations and seed demo data
+        run: pnpm run db:prepare
+
+      - name: Run tests with PostgreSQL
+        env:
+          MEDICLOUD_TEST_DEMO: 'true'
+        run: pnpm test
+
+      - name: Install Chromium for the portal tests
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Test Patient and Staff Portals end to end
+        env:
+          MEDICLOUD_TEST_DEMO: 'true'
+        run: pnpm run test:e2e
 
   immutable-image-build:
     name: Build Docker Images

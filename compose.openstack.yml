@@ -44,13 +44,12 @@ services:
     restart: "no"
     command:
       - node
-      - node_modules/prisma/build/index.js
-      - migrate
-      - deploy
-      - --schema
-      - apps/clinical-api/prisma/schema.prisma
+      - apps/clinical-api/dist/demo/prepare-database.js
     environment:
       <<: *database-url
+      MEDICLOUD_ENV: ${MEDICLOUD_ENV:-}
+      MEDICLOUD_SEED_DEMO: ${MEDICLOUD_SEED_DEMO:-false}
+      DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy
