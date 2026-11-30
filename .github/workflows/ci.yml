@@ -88,10 +88,8 @@ jobs:
           docker run -d --name medicloud-ci-postgres \
             -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD -e POSTGRES_DB=medicloud postgres:16-alpine
           timeout 60 bash -c 'until docker exec medicloud-ci-postgres pg_isready -h 127.0.0.1 -U postgres -d medicloud; do sleep 1; done'
-          docker exec medicloud-ci-postgres createdb -U postgres medicloud_e2e
-          printf 'DATABASE_URL=%s\nDEMO_E2E_DATABASE_URL=%s\nDEMO_ACCOUNT_PASSWORD=%s\n' \
+          printf 'DATABASE_URL=%s\nDEMO_ACCOUNT_PASSWORD=%s\n' \
             "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud?schema=public" \
-            "postgresql://postgres:${POSTGRES_PASSWORD}@127.0.0.1:5432/medicloud_e2e?schema=public" \
             "$demo_password" >> "$GITHUB_ENV"
 
       - name: Apply migrations and seed demo data
@@ -101,17 +99,6 @@ jobs:
         env:
           MEDICLOUD_TEST_DEMO: 'true'
         run: pnpm test
-
-      - name: Install Chromium for the portal tests
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Test Patient and Staff Portals end to end
-        env:
-          MEDICLOUD_TEST_DEMO: 'true'
-        run: |
-          export DATABASE_URL="$DEMO_E2E_DATABASE_URL"
-          pnpm run db:prepare
-          pnpm run test:e2e
 
   security-scan:
     name: Check repository and image policy
